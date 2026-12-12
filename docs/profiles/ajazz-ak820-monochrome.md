@@ -39,8 +39,10 @@ Virgin board shipped with mode 18, byte2 `0x03`, speed byte 2, brightness 2.
 ## Keymap — report 9 (SOLVED for the normal layer, hardware-verified)
 
 504 data bytes = 126 slots × 4 B, slot offset `1 + matrix×4` (ID byte first),
-matrix = `col×6 + row` per `KB-K102.xml` (A=9, S=15, D=21, F=27, G=33, H=39,
-J=45, arrows Left=89/Up=94/Down=95/Right=101, Fn=59).
+matrix = `col×6 + row` (A=9, S=15, D=21, F=27, G=33, H=39, J=45 — K102
+template agrees for the main block). The AK820's compressed nav cluster
+deviates from the K102 template's `key_index`: verified live —
+RCtrl=65, Left=83, Up=88, Down=89, Right=95, Fn=59 (K102 code `0xFF`).
 
 Slot format `[type, mods, usage, usage2]`:
 
@@ -77,10 +79,12 @@ not disturb typing, so its role needs targeted probing.
 - Chrome on macOS returns **empty** feature-report reads for this device
   (`receiveFeatureReport` → length 0, GET 5/9/11/12 error) — writes are the
   only direction. The app therefore caches last-sent state in `localStorage`.
-- Chrome does **not** deliver physical key presses to the page for this board
-  (its keyboard collection is blocklisted; only consumer + FF00 feature
-  collections are granted). On-screen key highlighting from physical presses
-  is impossible in-browser; clicking caps to select them for remapping works.
+- Chrome does **not** deliver physical key presses to the page via WebHID
+  for this board (its keyboard collection is blocklisted; only consumer +
+  FF00 feature collections are granted). Consumer/media keys and the volume
+  knob **do** arrive as report-2 events. On-screen key highlighting therefore
+  uses ordinary DOM `keydown`/`keyup` events (as browser testers do), which
+  works whenever the page has focus.
 
 ## Recovery
 

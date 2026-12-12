@@ -86,17 +86,17 @@ export const FACTORY_KEYS: readonly FactoryKey[] = [
   { capId: '.', slot: 58, action: { kind: 'keys', mods: 0, usage: 0x37, usage2: 0 } },
   { capId: '/', slot: 64, action: { kind: 'keys', mods: 0, usage: 0x38, usage2: 0 } },
   { capId: 'shift_der', slot: 70, action: { kind: 'keys', mods: 0x20, usage: 0, usage2: 0 } },
-  { capId: 'arriba', slot: 94, action: { kind: 'keys', mods: 0, usage: 0x52, usage2: 0 } },
+  { capId: 'arriba', slot: 88, action: { kind: 'keys', mods: 0, usage: 0x52, usage2: 0 } },
   { capId: 'ctrl', slot: 5, action: { kind: 'keys', mods: 0x01, usage: 0, usage2: 0 } },
   { capId: 'win', slot: 11, action: { kind: 'keys', mods: 0x08, usage: 0, usage2: 0 } },
   { capId: 'alt', slot: 17, action: { kind: 'keys', mods: 0x04, usage: 0, usage2: 0 } },
   { capId: 'espacio', slot: 35, action: { kind: 'keys', mods: 0, usage: 0x2c, usage2: 0 } },
   { capId: 'alt_der', slot: 53, action: { kind: 'keys', mods: 0x40, usage: 0, usage2: 0 } },
   { capId: 'fn', slot: 59, action: { kind: 'none' } },
-  { capId: 'ctrl_der', slot: 83, action: { kind: 'keys', mods: 0x10, usage: 0, usage2: 0 } },
-  { capId: 'izquierda', slot: 89, action: { kind: 'keys', mods: 0, usage: 0x50, usage2: 0 } },
-  { capId: 'abajo', slot: 95, action: { kind: 'keys', mods: 0, usage: 0x51, usage2: 0 } },
-  { capId: 'derecha', slot: 101, action: { kind: 'keys', mods: 0, usage: 0x52, usage2: 0 } },
+  { capId: 'ctrl_der', slot: 65, action: { kind: 'keys', mods: 0x10, usage: 0, usage2: 0 } },
+  { capId: 'izquierda', slot: 83, action: { kind: 'keys', mods: 0, usage: 0x50, usage2: 0 } },
+  { capId: 'abajo', slot: 89, action: { kind: 'keys', mods: 0, usage: 0x51, usage2: 0 } },
+  { capId: 'derecha', slot: 95, action: { kind: 'keys', mods: 0, usage: 0x4f, usage2: 0 } },
 ]
 
 export function factoryAction(capId: string): KeyAction {

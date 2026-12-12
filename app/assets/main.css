@@ -308,6 +308,12 @@ footer a { color: #7dd3fc; }
   text-align: center;
 }
 
+.cap.pressed {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
 .cap-btn:hover {
   border-color: #4b5563;
   background: #25292f;

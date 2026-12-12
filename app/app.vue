@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   FACTORY_LIGHTING,
   LIGHTING_MODES,
@@ -287,6 +287,84 @@ const kindLabel: Record<DeviceProfile['kind'], string> = {
 }
 
 const glowOpacity = computed(() => (settings.value.mode === 0 ? 0 : settings.value.brightness / 5))
+
+/* ---------- physical-press highlighting (DOM keyboard events) ----------
+   Chrome blocklists this board's key-report collection, so WebHID never
+   delivers physical presses. Like other browser testers, we instead listen
+   to ordinary window keydown/keyup events (KeyboardEvent.code) whenever
+   the page has focus. */
+const pressedCaps = reactive(new Set<string>())
+
+const CODE_TO_CAP: Record<string, string> = {
+  Escape: 'esc',
+  Backspace: 'borrar',
+  Tab: 'tab',
+  CapsLock: 'bloqmayus',
+  Enter: 'enter',
+  NumpadEnter: 'enter',
+  Space: 'espacio',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  ShiftLeft: 'shift',
+  ShiftRight: 'shift_der',
+  ControlLeft: 'ctrl',
+  ControlRight: 'ctrl_der',
+  AltLeft: 'alt',
+  AltRight: 'alt_der',
+  MetaLeft: 'win',
+  MetaRight: 'win',
+  ArrowUp: 'arriba',
+  ArrowDown: 'abajo',
+  ArrowLeft: 'izquierda',
+  ArrowRight: 'derecha',
+  Home: 'inicio',
+  End: 'avpag',
+  PageUp: 'repag',
+  PageDown: 'avpag',
+  Delete: 'supr',
+  Backquote: '`',
+}
+for (const ch of 'abcdefghijklmnopqrstuvwxyz') CODE_TO_CAP[`Key${ch.toUpperCase()}`] = ch
+for (const d of '1234567890') CODE_TO_CAP[`Digit${d}`] = d
+for (let n = 1; n <= 12; n++) CODE_TO_CAP[`F${n}`] = `f${n}`
+
+function capForCode(code: string): string | undefined {
+  return CODE_TO_CAP[code]
+}
+
+function onKeyDown(e: KeyboardEvent): void {
+  const cap = capForCode(e.code)
+  if (cap) pressedCaps.add(cap)
+}
+
+function onKeyUp(e: KeyboardEvent): void {
+  const cap = capForCode(e.code)
+  if (cap) pressedCaps.delete(cap)
+}
+
+function onBlur(): void {
+  pressedCaps.clear()
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', onBlur)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('blur', onBlur)
+})
 </script>
 
 <template>
@@ -364,6 +442,7 @@ const glowOpacity = computed(() => (settings.value.mode === 0 ? 0 : settings.val
             v-for="cap in KEY_CAPS"
             :key="cap.id"
             class="cap"
+            :class="{ pressed: pressedCaps.has(cap.id) }"
             :style="{
               left: `${(cap.x / LAYOUT_WIDTH) * 100}%`,
               top: `${(cap.y / LAYOUT_HEIGHT) * 100}%`,
@@ -428,7 +507,7 @@ const glowOpacity = computed(() => (settings.value.mode === 0 ? 0 : settings.val
               :key="cap.id"
               type="button"
               class="cap cap-btn"
-              :class="{ selected: cap.id === selectedCapId, modified: isModified(cap.id) }"
+              :class="{ selected: cap.id === selectedCapId, modified: isModified(cap.id), pressed: pressedCaps.has(cap.id) }"
               :style="{
                 left: `${(cap.x / LAYOUT_WIDTH) * 100}%`,
                 top: `${(cap.y / LAYOUT_HEIGHT) * 100}%`,
@@ -552,7 +631,7 @@ const glowOpacity = computed(() => (settings.value.mode === 0 ? 0 : settings.val
         <ul>
           <li>Everything applies <strong>immediately</strong> — there is no Apply button. Settings are written to the device itself and persist after unplugging.</li>
           <li>Chrome on macOS can't read this keyboard family back, so HIDeck remembers what it last sent (in this browser's storage) and re-sends it on connect. If the device looks out of sync, just touch a control again.</li>
-          <li>Pressing physical keys does <strong>not</strong> light up the on-screen board: Chrome blocklists this keyboard's key-report collection, so the browser never delivers key presses to the page. Clicking caps on screen to <em>select</em> them for remapping still works.</li>
+          <li>Physical presses light up the on-screen board via ordinary browser key events — click the page first so it has focus, then type. (Chrome blocklists this board's WebHID key collection, so highlighting uses DOM key events, not WebHID input reports.)</li>
           <li>Key remapping covers the <strong>normal layer</strong>. The Fn layer's encoding on the AK820 Monochrome is still being reverse-engineered, and the Fn key itself isn't remappable. Per-key LEDs are likewise still in RE (report formats documented in the repo).</li>
           <li>Stuck on the AK820 Monochrome? Hold <strong>Fn + Space</strong> for 4–5 seconds to factory-reset it (this always works, regardless of keymap), then open HIDeck and it will re-send your saved settings.</li>
         </ul>
