@@ -60,9 +60,16 @@ HID capture. Fn+Space factory reset always recovers a wedged map (hardwired).
 
 Still unknown: the Fn-layer encoding. Candidates tried and silent: Fn slot
 (type) `0xFF`/`0x02`/zero with Fn-layer usage in byte 0. Fn combos (lighting
-cycle, reset) are hardwired in firmware regardless of the map. Nav-cluster
-defaults (Del/Home/PgUp/PgDn at slots 84–87) are inferred from the matrix
-pattern, not yet individually verified.
+cycle, reset) are hardwired in firmware regardless of the map.
+
+Verified matrix deviations from the K102 template: Del=78 (not 84 — the
+template's F12 cell), RCtrl=65, Left=83, Up=88, Down=89, Right=95. Home/
+PgUp/PgDn (app defaults 85/86/87) and RShift (70) remain unverified.
+
+F-row caveat (Mac mode): plain F1–F12 presses emit **consumer** usages
+(brightness/media/volume via report 2), hardwired in firmware — the slot
+usages only apply under Fn (unverified). Remapping F-row keys therefore
+has no effect on plain presses in Mac mode.
 
 ## Per-key LEDs — report 11 (UNRESOLVED)
 

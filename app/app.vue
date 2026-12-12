@@ -336,17 +336,35 @@ for (const ch of 'abcdefghijklmnopqrstuvwxyz') CODE_TO_CAP[`Key${ch.toUpperCase(
 for (const d of '1234567890') CODE_TO_CAP[`Digit${d}`] = d
 for (let n = 1; n <= 12; n++) CODE_TO_CAP[`F${n}`] = `f${n}`
 
-function capForCode(code: string): string | undefined {
-  return CODE_TO_CAP[code]
+// In Mac mode the F-row sends consumer usages (brightness/media/volume),
+// which arrive as media key events with no F-code. Map those back to the
+// F-row caps so they still highlight.
+const KEY_TO_CAP: Record<string, string> = {
+  BrightnessDown: 'f1',
+  BrightnessUp: 'f2',
+  AudioVolumeMute: 'f10',
+  AudioVolumeDown: 'f11',
+  AudioVolumeUp: 'f12',
+  MediaPlayPause: 'f8',
+  MediaTrackPrevious: 'f7',
+  MediaTrackNext: 'f9',
+}
+
+function capForEvent(e: KeyboardEvent): string | undefined {
+  return CODE_TO_CAP[e.code] ?? KEY_TO_CAP[e.key] ?? capForCodeKey(e.key)
+}
+
+function capForCodeKey(key: string): string | undefined {
+  return /^F([1-9]|1[0-2])$/.test(key) ? key.toLowerCase() : undefined
 }
 
 function onKeyDown(e: KeyboardEvent): void {
-  const cap = capForCode(e.code)
+  const cap = capForEvent(e)
   if (cap) pressedCaps.add(cap)
 }
 
 function onKeyUp(e: KeyboardEvent): void {
-  const cap = capForCode(e.code)
+  const cap = capForEvent(e)
   if (cap) pressedCaps.delete(cap)
 }
 
