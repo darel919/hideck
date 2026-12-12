@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   FACTORY_LIGHTING,
   LIGHTING_MODES,
@@ -9,14 +9,24 @@ import {
   type Speed,
 } from './lib/protocol'
 import { PROFILES, formatUsbId, profileById, type DeviceProfile } from './lib/profiles'
+import {
+  HID_KEY_OPTIONS,
+  MOD_OPTIONS,
+  actionSummary,
+  buildKeymapReport,
+  factoryAction,
+  type KeyAction,
+} from './lib/keymap'
 import { DeviceTransport, describeCollections, webHidSupported, type DeviceState } from './lib/device'
 import { KEY_CAPS, LAYOUT_HEIGHT, LAYOUT_WIDTH } from './lib/layout'
 
-const STORAGE_KEY = 'hideck:lighting'
+const LIGHTING_KEY = 'hideck:lighting'
+const KEYMAP_KEY = 'hideck:keymap'
 
-type Tab = 'lighting' | 'device' | 'help'
+type Tab = 'lighting' | 'keys' | 'device' | 'help'
+type SaveState = 'idle' | 'saving' | 'saved' | 'error'
+
 const tab = ref<Tab>('lighting')
-
 const selectedProfileId = ref(PROFILES[0]!.id)
 const selectedProfile = computed<DeviceProfile>(() => profileById(selectedProfileId.value))
 
@@ -25,13 +35,20 @@ const state = ref<DeviceState>({ kind: 'disconnected' })
 const busy = ref(false)
 const status = ref('')
 
+/* ---------- lighting (auto-apply) ---------- */
+
 const settings = ref<LightingSettings>({ ...FACTORY_LIGHTING })
 const currentMode = computed(() => modeByCode(settings.value.mode))
+const lightSave = ref<SaveState>('idle')
+const lightSavedAt = ref('')
+let lightTimer: ReturnType<typeof setTimeout> | undefined
+let hasCachedLighting = false
 
-function loadCached(): void {
+function loadLighting(): void {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(LIGHTING_KEY)
     if (!raw) return
+    hasCachedLighting = true
     const parsed = JSON.parse(raw) as Partial<LightingSettings>
     if (typeof parsed.mode === 'number') settings.value.mode = parsed.mode
     if (parsed.speed && parsed.speed >= 1 && parsed.speed <= 5) settings.value.speed = parsed.speed as Speed
@@ -39,22 +56,144 @@ function loadCached(): void {
       settings.value.brightness = parsed.brightness as Brightness
     }
   } catch {
-    // corrupted cache: fall back to factory defaults
+    // corrupted cache: factory defaults already in place
   }
 }
 
-function saveCached(): void {
+function persistLighting(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings.value))
+    localStorage.setItem(LIGHTING_KEY, JSON.stringify(settings.value))
+    hasCachedLighting = true
   } catch {
-    // storage unavailable: settings simply won't persist
+    // storage unavailable
   }
 }
 
-onMounted(() => {
-  loadCached()
-  state.value = webHidSupported() ? { kind: 'disconnected' } : { kind: 'unsupported' }
-})
+async function sendLightingNow(): Promise<void> {
+  if (state.value.kind !== 'connected') return
+  lightSave.value = 'saving'
+  try {
+    await device.sendLighting(settings.value)
+    persistLighting()
+    lightSave.value = 'saved'
+    lightSavedAt.value = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  } catch {
+    lightSave.value = 'error'
+  }
+}
+
+watch(settings, () => {
+  clearTimeout(lightTimer)
+  lightTimer = setTimeout(() => void sendLightingNow(), 180)
+}, { deep: true })
+
+function preset(p: Partial<LightingSettings>): void {
+  settings.value = { ...settings.value, ...p }
+}
+
+/* ---------- keymap (auto-apply) ---------- */
+
+const assignments = reactive<Record<string, KeyAction>>({})
+const selectedCapId = ref('a')
+const keySave = ref<SaveState>('idle')
+const keySavedAt = ref('')
+let keyTimer: ReturnType<typeof setTimeout> | undefined
+let hasCachedKeymap = false
+const restoreDialog = ref<HTMLDialogElement | null>(null)
+
+function initAssignments(): void {
+  for (const cap of KEY_CAPS) assignments[cap.id] = factoryAction(cap.id)
+}
+
+function loadKeymap(): void {
+  initAssignments()
+  try {
+    const raw = localStorage.getItem(KEYMAP_KEY)
+    if (!raw) return
+    hasCachedKeymap = true
+    const parsed = JSON.parse(raw) as Record<string, KeyAction>
+    for (const [capId, action] of Object.entries(parsed)) {
+      if (capId in assignments) assignments[capId] = action
+    }
+  } catch {
+    // corrupted cache: factory defaults already in place
+  }
+}
+
+function persistKeymap(): void {
+  try {
+    localStorage.setItem(KEYMAP_KEY, JSON.stringify(assignments))
+    hasCachedKeymap = true
+  } catch {
+    // storage unavailable
+  }
+}
+
+async function sendKeymapNow(): Promise<void> {
+  if (state.value.kind !== 'connected') return
+  keySave.value = 'saving'
+  try {
+    await device.sendKeymap(buildKeymapReport(new Map(Object.entries(assignments))))
+    persistKeymap()
+    keySave.value = 'saved'
+    keySavedAt.value = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  } catch {
+    keySave.value = 'error'
+  }
+}
+
+watch(assignments, () => {
+  clearTimeout(keyTimer)
+  keyTimer = setTimeout(() => void sendKeymapNow(), 250)
+}, { deep: true })
+
+const selectedAction = computed<KeyAction>(() => assignments[selectedCapId.value] ?? { kind: 'none' })
+const selectedCap = computed(() => KEY_CAPS.find((c) => c.id === selectedCapId.value))
+
+function setActionKind(kind: KeyAction['kind']): void {
+  if (kind === 'keys') assignments[selectedCapId.value] = { kind: 'keys', mods: 0, usage: 0x04, usage2: 0 }
+  else if (kind === 'vendor') assignments[selectedCapId.value] = { kind: 'vendor', value: 0xcd }
+  else if (kind === 'none') assignments[selectedCapId.value] = { kind: 'none' }
+  else {
+    const cur = assignments[selectedCapId.value]
+    assignments[selectedCapId.value] = { kind: 'keys', mods: cur?.kind === 'keys' ? cur.mods : 0x01, usage: 0, usage2: 0 }
+  }
+}
+
+function toggleMod(bit: number, on: boolean): void {
+  const cur = assignments[selectedCapId.value]
+  if (cur?.kind !== 'keys') return
+  assignments[selectedCapId.value] = { ...cur, mods: on ? cur.mods | bit : cur.mods & ~bit }
+}
+
+function setUsage(field: 'usage' | 'usage2', value: number): void {
+  const cur = assignments[selectedCapId.value]
+  if (cur?.kind !== 'keys') return
+  assignments[selectedCapId.value] = { ...cur, [field]: value }
+}
+
+function setVendorValue(value: number): void {
+  const cur = assignments[selectedCapId.value]
+  if (cur?.kind !== 'vendor') return
+  assignments[selectedCapId.value] = { kind: 'vendor', value: Math.max(0, Math.min(0xffff, value | 0)) }
+}
+
+function resetKey(): void {
+  assignments[selectedCapId.value] = factoryAction(selectedCapId.value)
+}
+
+function restoreAllKeys(): void {
+  for (const cap of KEY_CAPS) assignments[cap.id] = factoryAction(cap.id)
+  restoreDialog.value?.close()
+}
+
+function isModified(capId: string): boolean {
+  return JSON.stringify(assignments[capId]) !== JSON.stringify(factoryAction(capId))
+}
+
+const modifiedCount = computed(() => KEY_CAPS.filter((c) => isModified(c.id)).length)
+
+/* ---------- connection ---------- */
 
 async function connect(): Promise<void> {
   if (!webHidSupported()) {
@@ -67,14 +206,20 @@ async function connect(): Promise<void> {
     const dev = await device.connect(selectedProfile.value.vid, selectedProfile.value.pid)
     state.value = { kind: 'connected', device: dev }
     status.value = `Connected to ${selectedProfile.value.vendor} ${selectedProfile.value.name} (USB ${formatUsbId(dev.vendorId, dev.productId)}).`
+    await resync()
   } catch (err) {
     state.value = {
       kind: 'error',
-      message: err instanceof Error ? err.message : 'Could not connect. Is the keyboard plugged in with a data cable?',
+      message: err instanceof Error ? err.message : 'Could not connect. Is the device plugged in with a data cable?',
     }
   } finally {
     busy.value = false
   }
+}
+
+async function resync(): Promise<void> {
+  if (hasCachedLighting) await sendLightingNow()
+  if (hasCachedKeymap && selectedProfile.value.features.keyRemap) await sendKeymapNow()
 }
 
 async function disconnect(): Promise<void> {
@@ -83,25 +228,29 @@ async function disconnect(): Promise<void> {
   status.value = 'Disconnected.'
 }
 
-async function apply(): Promise<void> {
-  busy.value = true
-  try {
-    await device.sendLighting(settings.value)
-    saveCached()
-    status.value = `Applied: ${currentMode.value.name}, speed ${settings.value.speed}, brightness ${settings.value.brightness}.`
-  } catch (err) {
-    state.value = {
-      kind: 'error',
-      message: err instanceof Error ? err.message : 'Sending failed. Check the cable and retry.',
-    }
-  } finally {
-    busy.value = false
+onMounted(async () => {
+  loadLighting()
+  loadKeymap()
+  if (!webHidSupported()) {
+    state.value = { kind: 'unsupported' }
+    return
   }
-}
+  state.value = { kind: 'disconnected' }
+  try {
+    const granted = await navigator.hid.getDevices()
+    const match = granted.find((d) => d.vendorId === selectedProfile.value.vid && d.productId === selectedProfile.value.pid)
+    if (match) {
+      const dev = await device.attach(match)
+      state.value = { kind: 'connected', device: dev }
+      status.value = `Reconnected to ${selectedProfile.value.vendor} ${selectedProfile.value.name}.`
+      await resync()
+    }
+  } catch {
+    // no previously granted device: stay disconnected
+  }
+})
 
-function preset(p: Partial<LightingSettings>): void {
-  settings.value = { ...settings.value, ...p }
-}
+/* ---------- device tab ---------- */
 
 const collections = computed(() =>
   state.value.kind === 'connected' ? describeCollections(state.value.device) : [],
@@ -111,6 +260,7 @@ const diagnostics = computed(() => {
   if (state.value.kind !== 'connected') return ''
   const d = state.value.device
   const lines = [
+    `profile: ${selectedProfile.value.id}`,
     `product: ${d.productName ?? '(unknown)'}`,
     `vendorId: 0x${d.vendorId.toString(16)} productId: 0x${d.productId.toString(16)}`,
     ...collections.value.map(
@@ -130,13 +280,13 @@ async function copyDiagnostics(): Promise<void> {
   }
 }
 
-const glowOpacity = computed(() => settings.value.brightness / 5)
-
 const kindLabel: Record<DeviceProfile['kind'], string> = {
   keyboard: 'Keyboard',
   mouse: 'Mouse',
   combo: 'Keyboard + mouse',
 }
+
+const glowOpacity = computed(() => (settings.value.mode === 0 ? 0 : settings.value.brightness / 5))
 </script>
 
 <template>
@@ -169,9 +319,9 @@ const kindLabel: Record<DeviceProfile['kind'], string> = {
     <div v-if="state.kind === 'unsupported'" class="alert" role="alert">
       <strong>This browser has no WebHID.</strong>
       <p>
-        The configurator talks to the keyboard through the WebHID API, available in Chrome, Edge, and other
-        Chromium browsers on a secure (HTTPS) page. Safari and Firefox cannot reach the device — open this page
-        in Chrome instead, with the keyboard plugged in over USB-C.
+        HIDeck talks to hardware through the WebHID API, available in Chrome, Edge, and other Chromium browsers
+        on a secure (HTTPS) page. Safari and Firefox cannot reach the device — open this page in Chrome instead,
+        with the device plugged in over USB.
       </p>
     </div>
     <div v-else-if="state.kind === 'error'" class="alert" role="alert">
@@ -199,6 +349,7 @@ const kindLabel: Record<DeviceProfile['kind'], string> = {
 
     <nav class="tabs" aria-label="Sections">
       <button type="button" :aria-current="tab === 'lighting' ? 'page' : undefined" @click="tab = 'lighting'">Lighting</button>
+      <button type="button" :aria-current="tab === 'keys' ? 'page' : undefined" @click="tab = 'keys'">Keys</button>
       <button type="button" :aria-current="tab === 'device' ? 'page' : undefined" @click="tab = 'device'">Device</button>
       <button type="button" :aria-current="tab === 'help' ? 'page' : undefined" @click="tab = 'help'">Help &amp; credits</button>
     </nav>
@@ -206,12 +357,12 @@ const kindLabel: Record<DeviceProfile['kind'], string> = {
     <main>
       <section v-if="tab === 'lighting'" aria-labelledby="lighting-heading">
         <h2 id="lighting-heading" class="visually-hidden">Lighting</h2>
-
         <p v-if="!selectedProfile.features.lighting" class="hint">Lighting isn't supported for this profile yet.</p>
+
         <div v-if="selectedProfile.kind !== 'mouse'" class="keyboard" aria-hidden="true">
           <div
             v-for="cap in KEY_CAPS"
-            :key="cap.id + cap.x + cap.y"
+            :key="cap.id"
             class="cap"
             :style="{
               left: `${(cap.x / LAYOUT_WIDTH) * 100}%`,
@@ -220,51 +371,156 @@ const kindLabel: Record<DeviceProfile['kind'], string> = {
               height: `${(cap.h / LAYOUT_HEIGHT) * 100}%`,
             }"
           >
-            <span :style="{ opacity: 0.35 + glowOpacity * 0.65 }">{{ cap.label }}</span>
+            <span :style="{ opacity: 0.3 + glowOpacity * 0.7 }">{{ cap.label }}</span>
           </div>
         </div>
 
-        <div v-if="selectedProfile.features.lighting" class="controls">
-          <div class="field">
-            <label for="mode">Effect</label>
-            <select id="mode" v-model.number="settings.mode" aria-describedby="mode-hint">
-              <option v-for="m in LIGHTING_MODES" :key="m.code" :value="m.code">{{ m.name }}</option>
-            </select>
-            <p id="mode-hint" class="hint">Effects 13–21 exist on this firmware but are not named yet — apply to audition them.</p>
+        <template v-if="selectedProfile.features.lighting">
+          <div class="controls">
+            <div class="field">
+              <label for="mode">Effect</label>
+              <select id="mode" v-model.number="settings.mode" aria-describedby="mode-hint">
+                <option v-for="m in LIGHTING_MODES" :key="m.code" :value="m.code">{{ m.name }}</option>
+              </select>
+              <p id="mode-hint" class="hint">Effects 13–21 exist on this firmware but are not named yet — tap to audition them.</p>
+            </div>
+
+            <div class="field">
+              <label for="speed">Speed: {{ settings.speed }}</label>
+              <input id="speed" v-model.number="settings.speed" type="range" min="1" max="5" step="1" :disabled="!currentMode.hasSpeed" aria-describedby="speed-hint" />
+              <p id="speed-hint" class="hint">{{ currentMode.hasSpeed ? 'Animation speed, 1 (slow) to 5 (fast).' : 'Not used by this effect.' }}</p>
+            </div>
+
+            <div class="field">
+              <label for="brightness">Brightness: {{ settings.brightness }}</label>
+              <input id="brightness" v-model.number="settings.brightness" type="range" min="0" max="5" step="1" :disabled="!currentMode.hasBrightness" aria-describedby="brightness-hint" />
+              <p id="brightness-hint" class="hint">{{ currentMode.hasBrightness ? 'Backlight level, 0 (off) to 5 (max).' : 'Not used by this effect.' }}</p>
+            </div>
           </div>
 
-          <div class="field">
-            <label for="speed">Speed: {{ settings.speed }}</label>
-            <input id="speed" v-model.number="settings.speed" type="range" min="1" max="5" step="1" :disabled="!currentMode.hasSpeed" aria-describedby="speed-hint" />
-            <p id="speed-hint" class="hint">{{ currentMode.hasSpeed ? 'Animation speed, 1 (slow) to 5 (fast).' : 'Not used by this effect.' }}</p>
+          <div class="actions">
+            <button type="button" @click="preset({ mode: 1, brightness: 5 })">Steady</button>
+            <button type="button" @click="preset({ mode: 2, brightness: 3, speed: 2 })">Breathe (calm)</button>
+            <button type="button" @click="preset({ mode: 0 })">Off</button>
+            <button type="button" @click="preset({ ...FACTORY_LIGHTING })">Factory lighting</button>
           </div>
 
-          <div class="field">
-            <label for="brightness">Brightness: {{ settings.brightness }}</label>
-            <input id="brightness" v-model.number="settings.brightness" type="range" min="0" max="5" step="1" :disabled="!currentMode.hasBrightness" aria-describedby="brightness-hint" />
-            <p id="brightness-hint" class="hint">{{ currentMode.hasBrightness ? 'Backlight level, 0 (off) to 5 (max).' : 'Not used by this effect.' }}</p>
-          </div>
-        </div>
+          <p class="save-state" role="status">
+            <span v-if="state.kind !== 'connected'">Connect the device — changes are saved here and sent automatically once connected.</span>
+            <span v-else-if="lightSave === 'saving'">Saving…</span>
+            <span v-else-if="lightSave === 'saved'">Saved to device · {{ lightSavedAt }}</span>
+            <span v-else-if="lightSave === 'error'" class="error-text">
+              Couldn't reach the device. <button type="button" class="linklike" @click="sendLightingNow">Retry</button>
+            </span>
+          </p>
+        </template>
+      </section>
 
-        <div v-if="selectedProfile.features.lighting" class="actions">
-          <button type="button" class="primary" :disabled="busy || state.kind !== 'connected'" @click="apply">Apply to keyboard</button>
-          <button type="button" :disabled="busy" @click="preset({ mode: 1, brightness: 5 })">Steady</button>
-          <button type="button" :disabled="busy" @click="preset({ mode: 2, brightness: 3, speed: 2 })">Breathe (calm)</button>
-          <button type="button" :disabled="busy" @click="preset({ mode: 0 })">Off</button>
-          <button type="button" :disabled="busy" @click="preset({ ...FACTORY_LIGHTING })">Factory lighting</button>
-        </div>
-        <p v-if="state.kind !== 'connected'" class="hint">Connect the keyboard first — settings are written to the keyboard itself and survive unplugging.</p>
-        <p class="status" role="status">{{ status }}</p>
+      <section v-else-if="tab === 'keys'" aria-labelledby="keys-heading">
+        <h2 id="keys-heading">Key remapping</h2>
+        <p v-if="!selectedProfile.features.keyRemap" class="hint">Key remapping isn't supported for this profile yet.</p>
+        <template v-else>
+          <p class="hint">Click a key on the board, then set what it should do. Changes apply immediately. This covers the normal layer; the Fn layer is not programmable yet (see Help).</p>
+
+          <div class="keyboard interactive" role="group" aria-label="Keyboard keys">
+            <button
+              v-for="cap in KEY_CAPS"
+              :key="cap.id"
+              type="button"
+              class="cap cap-btn"
+              :class="{ selected: cap.id === selectedCapId, modified: isModified(cap.id) }"
+              :style="{
+                left: `${(cap.x / LAYOUT_WIDTH) * 100}%`,
+                top: `${(cap.y / LAYOUT_HEIGHT) * 100}%`,
+                width: `${(cap.w / LAYOUT_WIDTH) * 100}%`,
+                height: `${(cap.h / LAYOUT_HEIGHT) * 100}%`,
+              }"
+              :aria-label="`${cap.label}: ${actionSummary(assignments[cap.id] ?? { kind: 'none' })}`"
+              @click="selectedCapId = cap.id"
+            >
+              <span>{{ cap.label }}</span>
+            </button>
+          </div>
+
+          <div class="editor panel">
+            <h3>
+              {{ selectedCap?.label }} key
+              <span class="muted">— currently {{ actionSummary(selectedAction) }}</span>
+            </h3>
+
+            <div v-if="selectedCapId === 'fn'" class="field">
+              <p class="hint">The Fn key itself isn't remappable: its encoding on this firmware is still being reverse-engineered. Fn combos (lighting, factory reset) are handled by the keyboard itself.</p>
+            </div>
+            <template v-else>
+              <div class="field">
+                <label for="action-kind">Action</label>
+                <select id="action-kind" :value="selectedAction.kind === 'keys' && selectedAction.usage === 0 && selectedAction.usage2 === 0 ? 'modifier' : selectedAction.kind" @change="(e) => setActionKind((e.target as HTMLSelectElement).value as KeyAction['kind'])">
+                  <option value="keys">Send key(s)</option>
+                  <option value="modifier">Modifier only</option>
+                  <option value="vendor">Vendor event (advanced)</option>
+                  <option value="none">Unassigned (dead key)</option>
+                </select>
+              </div>
+
+              <fieldset v-if="selectedAction.kind === 'keys'" class="mods-field">
+                <legend>Modifiers</legend>
+                <div class="mods-grid">
+                  <label v-for="opt in MOD_OPTIONS" :key="opt.bit" class="mod-check">
+                    <input type="checkbox" :checked="Boolean(selectedAction.mods & opt.bit)" @change="(e) => toggleMod(opt.bit, (e.target as HTMLInputElement).checked)" />
+                    {{ opt.label }}
+                  </label>
+                </div>
+              </fieldset>
+
+              <div v-if="selectedAction.kind === 'keys' && selectedAction.usage !== 0 || selectedAction.kind === 'keys' && selectedAction.mods === 0" class="field-row">
+                <div class="field">
+                  <label for="key1">Key</label>
+                  <select id="key1" :value="selectedAction.kind === 'keys' ? selectedAction.usage : 0" @change="(e) => setUsage('usage', Number((e.target as HTMLSelectElement).value))">
+                    <option :value="0">— none —</option>
+                    <option v-for="k in HID_KEY_OPTIONS" :key="k.usage + k.label" :value="k.usage">{{ k.label }}</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="key2">Second key (optional)</label>
+                  <select id="key2" :value="selectedAction.kind === 'keys' ? selectedAction.usage2 : 0" @change="(e) => setUsage('usage2', Number((e.target as HTMLSelectElement).value))">
+                    <option :value="0">— none —</option>
+                    <option v-for="k in HID_KEY_OPTIONS" :key="k.usage + k.label" :value="k.usage">{{ k.label }}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div v-if="selectedAction.kind === 'vendor'" class="field">
+                <label for="vendor-value">Vendor event value (0–65535)</label>
+                <input id="vendor-value" type="number" min="0" max="65535" :value="selectedAction.value" @change="(e) => setVendorValue(Number((e.target as HTMLInputElement).value))" />
+                <p class="hint">Sends a raw vendor event to the host (report 2). Most apps ignore these; kept for completeness.</p>
+              </div>
+
+              <div class="actions">
+                <button type="button" @click="resetKey">Reset this key to factory</button>
+                <button type="button" :disabled="modifiedCount === 0" @click="restoreDialog?.showModal()">Restore all factory keys{{ modifiedCount ? ` (${modifiedCount} changed)` : '' }}</button>
+              </div>
+            </template>
+          </div>
+
+          <p class="save-state" role="status">
+            <span v-if="state.kind !== 'connected'">Connect the device — remapping is saved here and sent automatically once connected.</span>
+            <span v-else-if="keySave === 'saving'">Saving…</span>
+            <span v-else-if="keySave === 'saved'">Saved to device · {{ keySavedAt }}</span>
+            <span v-else-if="keySave === 'error'" class="error-text">
+              Couldn't reach the device. <button type="button" class="linklike" @click="sendKeymapNow">Retry</button>
+            </span>
+          </p>
+        </template>
       </section>
 
       <section v-else-if="tab === 'device'" aria-labelledby="device-heading">
         <h2 id="device-heading">Device</h2>
         <div v-if="state.kind === 'connected'">
           <dl class="spec">
-            <dt>Product</dt><dd>{{ state.device.productName ?? '(unknown)' }}</dd>
             <dt>Profile</dt><dd>{{ selectedProfile.vendor }} {{ selectedProfile.name }}</dd>
+            <dt>Kind</dt><dd>{{ kindLabel[selectedProfile.kind] }}</dd>
             <dt>USB ID</dt><dd>{{ formatUsbId(state.device.vendorId, state.device.productId) }}</dd>
-            <dt>Opened</dt><dd>{{ state.device.opened ? 'yes' : 'no' }}</dd>
+            <dt>Product</dt><dd>{{ state.device.productName ?? '(unknown)' }}</dd>
           </dl>
           <h3>HID collections</h3>
           <table class="collections">
@@ -281,23 +537,24 @@ const kindLabel: Record<DeviceProfile['kind'], string> = {
           <button type="button" @click="copyDiagnostics">Copy diagnostics</button>
           <p class="status" role="status">{{ status }}</p>
         </div>
-        <p v-else>Connect the device to inspect its USB/HID identity. For the AK820 Monochrome profile, the vendor collections are usage page <code>FF00</code> with feature reports 9, 10, 11 and 12.</p>
+        <p v-else>Connect the device to inspect its USB/HID identity. For the AK820 Monochrome profile, the vendor collections are usage page <code>FF00</code> with feature reports 5, 9, 10, 11 and 12.</p>
       </section>
 
       <section v-else aria-labelledby="help-heading">
         <h2 id="help-heading">Help &amp; credits</h2>
         <h3>Getting connected</h3>
         <ol>
-          <li>Plug the keyboard in with a USB-C <strong>data</strong> cable (charge-only cables won't enumerate).</li>
+          <li>Plug the device in with a USB <strong>data</strong> cable (charge-only cables won't enumerate).</li>
           <li>Open this page in <strong>Chrome or Edge</strong> (WebHID isn't available in Safari/Firefox).</li>
-          <li>Pick your device above, click <strong>Connect keyboard</strong>, and choose it in the browser chooser.</li>
+          <li>Pick your device above, click <strong>Connect device</strong>, and choose it in the browser chooser. Next time, HIDeck reconnects automatically.</li>
         </ol>
         <h3>Good to know</h3>
         <ul>
-          <li>Settings are written to the keyboard's own memory — they persist after unplugging and work on any computer.</li>
-          <li>This browser API cannot <em>read</em> the lighting report back on macOS, so the app remembers what it last sent (in this browser's storage). If the keyboard looks out of sync, just Apply again.</li>
-          <li>Stuck on the AK820 Monochrome? Hold <strong>Fn + Space</strong> for 4–5 seconds to factory-reset it, then Apply your settings again.</li>
-          <li>Key remapping and per-key LEDs are <strong>not included yet</strong>: their report formats on this firmware are still being reverse-engineered (see the repository's protocol notes). Lighting is fully supported.</li>
+          <li>Everything applies <strong>immediately</strong> — there is no Apply button. Settings are written to the device itself and persist after unplugging.</li>
+          <li>Chrome on macOS can't read this keyboard family back, so HIDeck remembers what it last sent (in this browser's storage) and re-sends it on connect. If the device looks out of sync, just touch a control again.</li>
+          <li>Pressing physical keys does <strong>not</strong> light up the on-screen board: Chrome blocklists this keyboard's key-report collection, so the browser never delivers key presses to the page. Clicking caps on screen to <em>select</em> them for remapping still works.</li>
+          <li>Key remapping covers the <strong>normal layer</strong>. The Fn layer's encoding on the AK820 Monochrome is still being reverse-engineered, and the Fn key itself isn't remappable. Per-key LEDs are likewise still in RE (report formats documented in the repo).</li>
+          <li>Stuck on the AK820 Monochrome? Hold <strong>Fn + Space</strong> for 4–5 seconds to factory-reset it (this always works, regardless of keymap), then open HIDeck and it will re-send your saved settings.</li>
         </ul>
         <h3>Credits</h3>
         <p>
@@ -305,11 +562,20 @@ const kindLabel: Record<DeviceProfile['kind'], string> = {
           <a href="https://github.com/gha-projects/ak820-mac">gha-projects/ak820-mac</a> (AK820 Pro protocol),
           <a href="https://github.com/gusleig/ajazz-ak820-pro-mac">gusleig/ajazz-ak820-pro-mac</a>, and the
           <a href="https://github.com/OBSTar-debug/T-Dagger-Lighting-Control-Panel">T-Dagger Lighting Control Panel</a>
-          (same Sino Wealth 258A:013B chip — its report-10 lighting format is used here), plus analysis of Ajazz's
-          official AK820 wired driver. Unofficial project, not affiliated with Ajazz. Use at your own risk.
+          (same Sino Wealth 258A:013B chip — its report layouts were the starting point for the AK820 profile), plus
+          analysis of Ajazz's official AK820 wired driver. Unofficial project, not affiliated with Ajazz. Use at your own risk.
         </p>
       </section>
     </main>
+
+    <dialog ref="restoreDialog" aria-labelledby="restore-title">
+      <h3 id="restore-title">Restore all factory keys?</h3>
+      <p>Every remapped key goes back to its factory assignment. This applies immediately.</p>
+      <div class="actions dialog-actions">
+        <button type="button" @click="restoreDialog?.close()">Cancel</button>
+        <button type="button" class="primary" @click="restoreAllKeys">Restore factory keys</button>
+      </div>
+    </dialog>
 
     <footer>
       <p>Unofficial configurator · <a href="https://github.com/darel919/hideck">source on GitHub</a> · Chromium + WebHID required</p>

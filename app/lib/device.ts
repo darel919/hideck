@@ -1,4 +1,4 @@
-import { REPORT_LIGHTING, buildLightingReport, type LightingSettings } from './protocol'
+import { REPORT_KEYMAP, REPORT_LIGHTING, buildLightingReport, type LightingSettings } from './protocol'
 
 export type DeviceState =
   | { kind: 'unsupported' }
@@ -44,6 +44,16 @@ export class DeviceTransport {
     return device
   }
 
+  /** Re-open a previously granted device without showing the picker. */
+  async attach(device: HIDDevice): Promise<HIDDevice> {
+    await device.open()
+    this.device = device
+    device.addEventListener('disconnect', () => {
+      if (this.device === device) this.device = null
+    })
+    return device
+  }
+
   async disconnect(): Promise<void> {
     if (this.device?.opened) await this.device.close()
     this.device = null
@@ -51,13 +61,20 @@ export class DeviceTransport {
 
   /** Serialize writes; retry transient "device busy" failures with backoff. */
   sendLighting(settings: LightingSettings): Promise<void> {
+    return this.enqueue(REPORT_LIGHTING, buildLightingReport(settings))
+  }
+
+  sendKeymap(payload: Uint8Array<ArrayBuffer>): Promise<void> {
+    return this.enqueue(REPORT_KEYMAP, payload)
+  }
+
+  private enqueue(reportId: number, payload: Uint8Array<ArrayBuffer>): Promise<void> {
     const run = async () => {
-      if (!this.device) throw new Error('Keyboard is not connected.')
-      const payload = buildLightingReport(settings)
+      if (!this.device) throw new Error('Device is not connected.')
       let lastError: unknown
       for (let attempt = 0; attempt < RETRIES; attempt++) {
         try {
-          await this.device.sendFeatureReport(REPORT_LIGHTING, payload)
+          await this.device.sendFeatureReport(reportId, payload)
           await sleep(SETTLE_MS)
           return
         } catch (err) {
@@ -65,7 +82,7 @@ export class DeviceTransport {
           await sleep(120 * (attempt + 1))
         }
       }
-      throw lastError instanceof Error ? lastError : new Error('Could not send lighting settings.')
+      throw lastError instanceof Error ? lastError : new Error('Could not send to the device.')
     }
     const next = this.queue.then(run, run)
     this.queue = next.catch(() => undefined)

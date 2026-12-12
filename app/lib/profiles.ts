@@ -32,9 +32,9 @@ export const PROFILES: readonly DeviceProfile[] = [
     kind: 'keyboard',
     vid: 0x258a,
     pid: 0x013b,
-    blurb: 'Wired white-light 75% keyboard (Sino Wealth). Lighting supported; key remapping under reverse-engineering.',
+    blurb: 'Wired white-light 75% keyboard (Sino Wealth). Lighting and normal-layer key remapping supported.',
     protocol: 'sino-013b-lighting',
-    features: { lighting: true, keyRemap: false, perKeyLed: false },
+    features: { lighting: true, keyRemap: true, perKeyLed: false },
   },
 ]
 

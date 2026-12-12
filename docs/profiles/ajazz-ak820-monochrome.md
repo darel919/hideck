@@ -17,7 +17,7 @@ a sibling `1A2C:9605` firmware).
 | 9 | 504 | SET ok; GET always returns zeros (stub) |
 | 10 | 41 | SET+GET ok natively; Chrome macOS GET returns len 0 |
 | 11 | 126 | SET ok; GET unsupported |
-| 12 | 1920 | GET unsupported; SET untested (avoid) |
+| 12 | 1920 | SET ok (all-`0xFF` fill does not disturb typing); role unknown |
 
 ## Lighting — report 10 (SOLVED, hardware-verified)
 
@@ -36,37 +36,51 @@ packet is constructed from scratch since Chrome/macOS reads return empty.
 Factory defaults after Fn+Space reset: mode 4, byte2 `0x01`, speed byte 3, brightness 4.
 Virgin board shipped with mode 18, byte2 `0x03`, speed byte 2, brightness 2.
 
-## Keymap — report 9 (UNRESOLVED, do not ship writes)
+## Keymap — report 9 (SOLVED for the normal layer, hardware-verified)
 
 504 data bytes = 126 slots × 4 B, slot offset `1 + matrix×4` (ID byte first),
 matrix = `col×6 + row` per `KB-K102.xml` (A=9, S=15, D=21, F=27, G=33, H=39,
-J=45, …).
+J=45, arrows Left=89/Up=94/Down=95/Right=101, Fn=59).
 
-Observed behaviour (HID-level sniffed, not just screen-typed):
+Slot format `[type, mods, usage, usage2]`:
 
-- On a virgin board, slot `[05,00,00,00]` at A (9) and J (45) made those keys
-  type `b` — suggesting `[usage,0,0,0]`.
-- After any Fn+Space factory reset, the **same buffers freeze all key output**
-  (zero HID reports), except the full round-1 buffer on a post-reset board
-  emitted modifier byte `0x05` (Ctrl+Alt, no usage) for A/J presses — i.e.
-  byte 0 interpreted as a modifier **bitmask** in that state.
-- Zero slots act as dead keys (not pass-through); wiping the map kills typing
-  until Fn+Space reset (4–5 s) restores factory.
-- Changing report-10 byte2 (01↔03) did not change the outcome.
+| Type | Meaning (verified by HID sniffing) |
+|---|---|
+| `0x00` | Normal key: send `mods` (HID modifier bitmask) + `usage`/`usage2` chord (≤2 usages). Modifier-only keys are `usage=0`. |
+| `0x01` | Vendor event: `usage | usage2<<8` arrives as an FF00 input report 2 value (no system media action on macOS). |
+| `0x05` | Silent in all tests so far (macro reference? unknown) |
+| others | silent / unknown |
 
-Open questions: what state flips slot byte 0 between usage and modifier-mask
-interpretation? Does applying a map require a preceding report 5 or a
-committing report 12? Are slots 2-byte or 6-byte records with different
-stride? Next step is likely disassembling a driver that actually targets
-`258A:013B`, or USB-traffic capture of the official app under Windows.
+Zero slots are dead keys (not pass-through), so a valid map must program every
+physical key. A full identity map in this format (from the K102 matrix) types
+the whole board correctly — letters, digits, modifiers, arrows all verified by
+HID capture. Fn+Space factory reset always recovers a wedged map (hardwired).
+
+Still unknown: the Fn-layer encoding. Candidates tried and silent: Fn slot
+(type) `0xFF`/`0x02`/zero with Fn-layer usage in byte 0. Fn combos (lighting
+cycle, reset) are hardwired in firmware regardless of the map. Nav-cluster
+defaults (Del/Home/PgUp/PgDn at slots 84–87) are inferred from the matrix
+pattern, not yet individually verified.
 
 ## Per-key LEDs — report 11 (UNRESOLVED)
 
 127 bytes: `[0]=11 [1]=page`, then per-slot values at `matrix+2` (Bora Lite maps
 WASD/arrows this way, value 7 = on). On the AK820, modes 2/12 with slot sets
-(Set of Esc/F1/A/Enter, and all-slots-7) and mode 21 all-slots-7 produced
-**no per-key pattern** (full-board effects or dark). Value scale, page
-semantics, and the consuming mode are all unverified here.
+and mode 21 (single writes and 10 Hz streaming, values 5 and 7, all-slots and
+Esc/F1/A/Enter subsets) produced **no per-key pattern** — full-board effects,
+dark, or rapid glitching with the OS indicator LED. Report 12 (1920 B,
+120 slots × 16 B?) may hold the real LED/profile data; an all-`0xFF` fill did
+not disturb typing, so its role needs targeted probing.
+
+## Browser limits (WebHID)
+
+- Chrome on macOS returns **empty** feature-report reads for this device
+  (`receiveFeatureReport` → length 0, GET 5/9/11/12 error) — writes are the
+  only direction. The app therefore caches last-sent state in `localStorage`.
+- Chrome does **not** deliver physical key presses to the page for this board
+  (its keyboard collection is blocklisted; only consumer + FF00 feature
+  collections are granted). On-screen key highlighting from physical presses
+  is impossible in-browser; clicking caps to select them for remapping works.
 
 ## Recovery
 

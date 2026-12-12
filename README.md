@@ -8,7 +8,7 @@
 
 | Device | Kind | USB ID | Lighting | Key remap | Per-key LED |
 |---|---|---|---|---|---|
-| Ajazz **AK820 Monochrome** (wired white-light) | Keyboard | `258A:013B` | ✅ | 🔬 in RE | 🔬 in RE |
+| Ajazz **AK820 Monochrome** (wired white-light) | Keyboard | `258A:013B` | ✅ | ✅ normal layer | 🔬 in RE |
 
 More profiles (keyboards and mice) will be added as their protocols are reverse-engineered and verified on hardware. The device inspector tab works for any WebHID device you grant, which makes it useful for scoping new profiles.
 
@@ -35,7 +35,7 @@ Nuxt (SSR off, static prerender) deployed to GitHub Pages via `.github/workflows
 
 ## Protocol notes
 
-Per-device findings live in [`docs/profiles/`](docs/profiles/). The AK820 Monochrome writeup covers its Sino Wealth feature reports (lighting solved and hardware-verified; keymap/LED formats documented with open questions).
+Per-device findings live in [`docs/profiles/`](docs/profiles/). The AK820 Monochrome writeup covers its Sino Wealth feature reports (lighting and normal-layer keymap solved and hardware-verified; Fn layer, per-key LED and report-12 roles documented as open questions).
 
 ## Credits
 
