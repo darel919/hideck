@@ -3,22 +3,24 @@ import { computed, onMounted, ref } from 'vue'
 import {
   FACTORY_LIGHTING,
   LIGHTING_MODES,
-  PID,
-  VID,
   modeByCode,
   type Brightness,
   type LightingSettings,
   type Speed,
 } from './lib/protocol'
-import { Ak820Device, describeCollections, webHidSupported, type DeviceState } from './lib/device'
+import { PROFILES, formatUsbId, profileById, type DeviceProfile } from './lib/profiles'
+import { DeviceTransport, describeCollections, webHidSupported, type DeviceState } from './lib/device'
 import { KEY_CAPS, LAYOUT_HEIGHT, LAYOUT_WIDTH } from './lib/layout'
 
-const STORAGE_KEY = 'ajazz-ak820-web:lighting'
+const STORAGE_KEY = 'hideck:lighting'
 
 type Tab = 'lighting' | 'device' | 'help'
 const tab = ref<Tab>('lighting')
 
-const device = new Ak820Device()
+const selectedProfileId = ref(PROFILES[0]!.id)
+const selectedProfile = computed<DeviceProfile>(() => profileById(selectedProfileId.value))
+
+const device = new DeviceTransport()
 const state = ref<DeviceState>({ kind: 'disconnected' })
 const busy = ref(false)
 const status = ref('')
@@ -62,9 +64,9 @@ async function connect(): Promise<void> {
   state.value = { kind: 'connecting' }
   busy.value = true
   try {
-    const dev = await device.connect()
+    const dev = await device.connect(selectedProfile.value.vid, selectedProfile.value.pid)
     state.value = { kind: 'connected', device: dev }
-    status.value = `Connected to ${dev.productName ?? 'AK820'} (USB ${formatId(VID)}:${formatId(PID)}).`
+    status.value = `Connected to ${selectedProfile.value.vendor} ${selectedProfile.value.name} (USB ${formatUsbId(dev.vendorId, dev.productId)}).`
   } catch (err) {
     state.value = {
       kind: 'error',
@@ -128,19 +130,21 @@ async function copyDiagnostics(): Promise<void> {
   }
 }
 
-function formatId(id: number): string {
-  return id.toString(16).toUpperCase().padStart(4, '0')
-}
-
 const glowOpacity = computed(() => settings.value.brightness / 5)
+
+const kindLabel: Record<DeviceProfile['kind'], string> = {
+  keyboard: 'Keyboard',
+  mouse: 'Mouse',
+  combo: 'Keyboard + mouse',
+}
 </script>
 
 <template>
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <h1>AK820 Monochrome</h1>
-        <p class="sub">Web configurator for the Ajazz AK820 wired white-light keyboard</p>
+        <h1>HIDeck</h1>
+        <p class="sub">Browser configurator for keyboards and mice — no installs, no vendor software</p>
       </div>
       <div class="connection">
         <span class="pill" :data-kind="state.kind">
@@ -156,7 +160,7 @@ const glowOpacity = computed(() => settings.value.brightness / 5)
           }}
         </span>
         <button v-if="state.kind !== 'connected'" type="button" class="primary" :disabled="busy || state.kind === 'unsupported'" @click="connect">
-          Connect keyboard
+          Connect device
         </button>
         <button v-else type="button" :disabled="busy" @click="disconnect">Disconnect</button>
       </div>
@@ -176,6 +180,23 @@ const glowOpacity = computed(() => settings.value.brightness / 5)
       <button type="button" @click="state = { kind: 'disconnected' }">Dismiss</button>
     </div>
 
+    <section v-if="state.kind !== 'connected'" class="devicebar" aria-labelledby="device-heading">
+      <h2 id="device-heading">Your device</h2>
+      <fieldset class="profiles">
+        <legend class="visually-hidden">Choose the device to configure</legend>
+        <label v-for="p in PROFILES" :key="p.id" class="profile-card">
+          <input v-model="selectedProfileId" type="radio" name="profile" :value="p.id" />
+          <span class="profile-name">{{ p.vendor }} {{ p.name }}</span>
+          <span class="profile-kind">{{ kindLabel[p.kind] }} · {{ formatUsbId(p.vid, p.pid) }}</span>
+          <span class="profile-blurb">{{ p.blurb }}</span>
+        </label>
+      </fieldset>
+      <p class="hint">More keyboards and mice will appear here as profiles land.</p>
+    </section>
+    <p v-else class="hint connected-line">
+      {{ selectedProfile.vendor }} {{ selectedProfile.name }} · {{ kindLabel[selectedProfile.kind] }} · USB {{ formatUsbId(selectedProfile.vid, selectedProfile.pid) }}
+    </p>
+
     <nav class="tabs" aria-label="Sections">
       <button type="button" :aria-current="tab === 'lighting' ? 'page' : undefined" @click="tab = 'lighting'">Lighting</button>
       <button type="button" :aria-current="tab === 'device' ? 'page' : undefined" @click="tab = 'device'">Device</button>
@@ -186,7 +207,8 @@ const glowOpacity = computed(() => settings.value.brightness / 5)
       <section v-if="tab === 'lighting'" aria-labelledby="lighting-heading">
         <h2 id="lighting-heading" class="visually-hidden">Lighting</h2>
 
-        <div class="keyboard" aria-hidden="true">
+        <p v-if="!selectedProfile.features.lighting" class="hint">Lighting isn't supported for this profile yet.</p>
+        <div v-if="selectedProfile.kind !== 'mouse'" class="keyboard" aria-hidden="true">
           <div
             v-for="cap in KEY_CAPS"
             :key="cap.id + cap.x + cap.y"
@@ -202,7 +224,7 @@ const glowOpacity = computed(() => settings.value.brightness / 5)
           </div>
         </div>
 
-        <div class="controls">
+        <div v-if="selectedProfile.features.lighting" class="controls">
           <div class="field">
             <label for="mode">Effect</label>
             <select id="mode" v-model.number="settings.mode" aria-describedby="mode-hint">
@@ -224,7 +246,7 @@ const glowOpacity = computed(() => settings.value.brightness / 5)
           </div>
         </div>
 
-        <div class="actions">
+        <div v-if="selectedProfile.features.lighting" class="actions">
           <button type="button" class="primary" :disabled="busy || state.kind !== 'connected'" @click="apply">Apply to keyboard</button>
           <button type="button" :disabled="busy" @click="preset({ mode: 1, brightness: 5 })">Steady</button>
           <button type="button" :disabled="busy" @click="preset({ mode: 2, brightness: 3, speed: 2 })">Breathe (calm)</button>
@@ -240,7 +262,8 @@ const glowOpacity = computed(() => settings.value.brightness / 5)
         <div v-if="state.kind === 'connected'">
           <dl class="spec">
             <dt>Product</dt><dd>{{ state.device.productName ?? '(unknown)' }}</dd>
-            <dt>USB ID</dt><dd>{{ formatId(state.device.vendorId) }}:{{ formatId(state.device.productId) }}</dd>
+            <dt>Profile</dt><dd>{{ selectedProfile.vendor }} {{ selectedProfile.name }}</dd>
+            <dt>USB ID</dt><dd>{{ formatUsbId(state.device.vendorId, state.device.productId) }}</dd>
             <dt>Opened</dt><dd>{{ state.device.opened ? 'yes' : 'no' }}</dd>
           </dl>
           <h3>HID collections</h3>
@@ -258,7 +281,7 @@ const glowOpacity = computed(() => settings.value.brightness / 5)
           <button type="button" @click="copyDiagnostics">Copy diagnostics</button>
           <p class="status" role="status">{{ status }}</p>
         </div>
-        <p v-else>Connect the keyboard to inspect its USB/HID identity. The vendor collections used by this app are usage page <code>FF00</code> with feature reports 9, 10, 11 and 12.</p>
+        <p v-else>Connect the device to inspect its USB/HID identity. For the AK820 Monochrome profile, the vendor collections are usage page <code>FF00</code> with feature reports 9, 10, 11 and 12.</p>
       </section>
 
       <section v-else aria-labelledby="help-heading">
@@ -267,13 +290,13 @@ const glowOpacity = computed(() => settings.value.brightness / 5)
         <ol>
           <li>Plug the keyboard in with a USB-C <strong>data</strong> cable (charge-only cables won't enumerate).</li>
           <li>Open this page in <strong>Chrome or Edge</strong> (WebHID isn't available in Safari/Firefox).</li>
-          <li>Click <strong>Connect keyboard</strong> and choose the AK820 in the browser chooser.</li>
+          <li>Pick your device above, click <strong>Connect keyboard</strong>, and choose it in the browser chooser.</li>
         </ol>
         <h3>Good to know</h3>
         <ul>
           <li>Settings are written to the keyboard's own memory — they persist after unplugging and work on any computer.</li>
           <li>This browser API cannot <em>read</em> the lighting report back on macOS, so the app remembers what it last sent (in this browser's storage). If the keyboard looks out of sync, just Apply again.</li>
-          <li>Stuck? Hold <strong>Fn + Space</strong> for 4–5 seconds to factory-reset the keyboard, then Apply your settings again.</li>
+          <li>Stuck on the AK820 Monochrome? Hold <strong>Fn + Space</strong> for 4–5 seconds to factory-reset it, then Apply your settings again.</li>
           <li>Key remapping and per-key LEDs are <strong>not included yet</strong>: their report formats on this firmware are still being reverse-engineered (see the repository's protocol notes). Lighting is fully supported.</li>
         </ul>
         <h3>Credits</h3>
@@ -289,7 +312,7 @@ const glowOpacity = computed(() => settings.value.brightness / 5)
     </main>
 
     <footer>
-      <p>Unofficial configurator · <a href="https://github.com/darel919/ajazz-ak820-web">source on GitHub</a> · Chromium + WebHID required</p>
+      <p>Unofficial configurator · <a href="https://github.com/darel919/hideck">source on GitHub</a> · Chromium + WebHID required</p>
     </footer>
   </div>
 </template>

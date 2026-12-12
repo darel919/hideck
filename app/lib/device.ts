@@ -1,4 +1,4 @@
-import { PID, REPORT_LIGHTING, VID, buildLightingReport, type LightingSettings } from './protocol'
+import { REPORT_LIGHTING, buildLightingReport, type LightingSettings } from './protocol'
 
 export type DeviceState =
   | { kind: 'unsupported' }
@@ -15,7 +15,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * WebHID transport for the AK820 Monochrome (258A:013B).
+ * WebHID transport for Sino Wealth 258A:013B-family devices (see profiles.ts).
  *
  * Writes only: Chrome on macOS returns empty feature-report reads for this
  * device's numbered reports (receiveFeatureReport yields len=0), while
@@ -23,7 +23,7 @@ function sleep(ms: number): Promise<void> {
  * by the caller, mirroring the upstream Python tools (the keyboard's
  * configuration cannot be read back on this family either).
  */
-export class Ak820Device {
+export class DeviceTransport {
   private queue: Promise<void> = Promise.resolve()
   private device: HIDDevice | null = null
 
@@ -31,9 +31,9 @@ export class Ak820Device {
     return this.device
   }
 
-  async connect(): Promise<HIDDevice> {
+  async connect(vid: number, pid: number): Promise<HIDDevice> {
     const [device] = await navigator.hid.requestDevice({
-      filters: [{ vendorId: VID, productId: PID }],
+      filters: [{ vendorId: vid, productId: pid }],
     })
     if (!device) throw new Error('No device selected.')
     await device.open()

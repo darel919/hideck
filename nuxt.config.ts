@@ -6,9 +6,9 @@ export default defineNuxtConfig({
   app: {
     baseURL: process.env.NUXT_APP_BASE_URL ?? '/',
     head: {
-      title: 'AK820 Monochrome — Web Configurator',
+      title: 'HIDeck — Keyboard & Mouse Configurator',
       meta: [
-        { name: 'description', content: 'Configure the Ajazz AK820 Monochrome (wired white-light) keyboard lighting from your browser via WebHID. No installs.' },
+        { name: 'description', content: 'Configure keyboards and mice from your browser via WebHID — no installs, no vendor software. Profiles: Ajazz AK820 Monochrome and growing.' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       ],
     },
