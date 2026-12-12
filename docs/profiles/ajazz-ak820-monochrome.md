@@ -42,7 +42,7 @@ Virgin board shipped with mode 18, byte2 `0x03`, speed byte 2, brightness 2.
 matrix = `col×6 + row` (A=9, S=15, D=21, F=27, G=33, H=39, J=45 — K102
 template agrees for the main block). The AK820's compressed nav cluster
 deviates from the K102 template's `key_index`: verified live —
-RCtrl=65, Left=83, Up=88, Down=89, Right=95, Fn=59 (K102 code `0xFF`).
+RCtrl=65, RShift=76, Left=83, Up=88, Down=89, Right=95, Fn=59 (K102 code `0xFF`).
 
 Slot format `[type, mods, usage, usage2]`:
 

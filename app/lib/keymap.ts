@@ -85,7 +85,7 @@ export const FACTORY_KEYS: readonly FactoryKey[] = [
   { capId: ',', slot: 52, action: { kind: 'keys', mods: 0, usage: 0x36, usage2: 0 } },
   { capId: '.', slot: 58, action: { kind: 'keys', mods: 0, usage: 0x37, usage2: 0 } },
   { capId: '/', slot: 64, action: { kind: 'keys', mods: 0, usage: 0x38, usage2: 0 } },
-  { capId: 'shift_der', slot: 70, action: { kind: 'keys', mods: 0x20, usage: 0, usage2: 0 } },
+  { capId: 'shift_der', slot: 76, action: { kind: 'keys', mods: 0x20, usage: 0, usage2: 0 } },
   { capId: 'arriba', slot: 88, action: { kind: 'keys', mods: 0, usage: 0x52, usage2: 0 } },
   { capId: 'ctrl', slot: 5, action: { kind: 'keys', mods: 0x01, usage: 0, usage2: 0 } },
   { capId: 'win', slot: 11, action: { kind: 'keys', mods: 0x08, usage: 0, usage2: 0 } },
